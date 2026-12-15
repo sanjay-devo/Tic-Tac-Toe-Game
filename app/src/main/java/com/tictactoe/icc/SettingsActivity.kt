@@ -11,7 +11,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.ListPopupWindow
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.lifecycleScope
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.launch
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
@@ -76,6 +80,15 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.btnSignOut.setOnClickListener {
             FirebaseAuth.getInstance().signOut()
+            UserProfileRepository.clearCachedProfile(this)
+            // Also clear Credential Manager state so the account picker shows again next time.
+            lifecycleScope.launch {
+                try {
+                    CredentialManager.create(this@SettingsActivity)
+                        .clearCredentialState(ClearCredentialStateRequest())
+                } catch (_: Exception) {
+                }
+            }
             startActivity(Intent(this, LoginActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             })
@@ -146,9 +159,13 @@ class SettingsActivity : AppCompatActivity() {
         profileRef = UserProfileRepository.userReference(user.uid)
         profileListener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                snapshot.getValue(UserProfile::class.java)?.let {
-                    UserProfileRepository.cacheProfile(this@SettingsActivity, it)
-                    showProfile(it)
+                try {
+                    snapshot.getValue(UserProfile::class.java)?.let {
+                        UserProfileRepository.cacheProfile(this@SettingsActivity, it)
+                        showProfile(it)
+                    }
+                } catch (exception: Exception) {
+                    android.util.Log.e("SettingsActivity", "Unable to read profile", exception)
                 }
                 UserProfileRepository.applyRemoteSettings(this@SettingsActivity, snapshot)
                 applySettingsToViews()

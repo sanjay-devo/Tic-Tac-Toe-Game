@@ -30,6 +30,7 @@
     <string name="google_sign_in_not_configured">Google sign-in is not configured. Enable Google in Firebase Authentication and add its Web client ID.</string>
     <string name="google_sign_in_failed">Google sign-in failed. Please try again.</string>
     <string name="google_sign_in_no_credentials">No Google account is available for sign-in on this device.</string>
+    <string name="google_sign_in_failed_with_reason">Google sign-in failed: %1$s</string>
     <string name="google_sign_in_timed_out">Google sign-in took too long. Please try again.</string>
     <string name="sign_out">Sign out</string>
     <string name="video_call">Video Call</string>

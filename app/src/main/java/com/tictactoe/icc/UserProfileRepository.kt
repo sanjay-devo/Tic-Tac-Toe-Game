@@ -45,7 +45,7 @@ object UserProfileRepository {
                 currentData.child("lastLoginAt").value = now
 
                 val settings = currentData.child("settings")
-                if (!settings.exists()) {
+                if (!settings.hasChildren()) {
                     settings.child("difficulty").value =
                         localSettings.getString("difficulty_level", "Easy") ?: "Easy"
                     settings.child("vibration").value = localSettings.getBoolean("vibration_enabled", true)
@@ -58,9 +58,16 @@ object UserProfileRepository {
                 committed: Boolean,
                 currentData: DataSnapshot?
             ) {
+                if (error != null) {
+                    android.util.Log.e("UserProfileRepository", "Profile sync failed: ${error.message}")
+                }
                 if (currentData != null) {
-                    currentData.getValue(UserProfile::class.java)?.let { cacheProfile(context, it) }
-                    applyRemoteSettings(context, currentData)
+                    try {
+                        currentData.getValue(UserProfile::class.java)?.let { cacheProfile(context, it) }
+                        applyRemoteSettings(context, currentData)
+                    } catch (exception: Exception) {
+                        android.util.Log.e("UserProfileRepository", "Unable to read profile", exception)
+                    }
                 }
             }
         })
@@ -93,6 +100,10 @@ object UserProfileRepository {
             .putLong("createdAt", profile.createdAt)
             .putLong("lastLoginAt", profile.lastLoginAt)
             .apply()
+    }
+
+    fun clearCachedProfile(context: Context) {
+        context.getSharedPreferences(PROFILE_CACHE, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     fun applyRemoteSettings(context: Context, userSnapshot: DataSnapshot) {

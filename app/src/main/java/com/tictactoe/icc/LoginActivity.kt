@@ -13,26 +13,26 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.lifecycleScope
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.tictactoe.icc.databinding.ActivityLoginBinding
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicBoolean
 
 class LoginActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "LoginActivity"
-        private const val SIGN_IN_TIMEOUT_MS = 30_000L
+        private const val SIGN_IN_TIMEOUT_MS = 45_000L
     }
 
     private lateinit var binding: ActivityLoginBinding
@@ -68,20 +68,18 @@ class LoginActivity : AppCompatActivity() {
         }
 
         setLoading(true)
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setServerClientId(webClientId)
-            .setAutoSelectEnabled(false)
-            .build()
+        // Button-triggered flow: GetSignInWithGoogleOption always shows the Google account
+        // picker (and lets the user add an account), unlike GetGoogleIdOption which throws
+        // NoCredentialException on devices where no account has been used with the app yet.
+        val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
         val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
+            .addCredentialOption(signInOption)
             .build()
 
         lifecycleScope.launch {
             try {
-                val result = withTimeout(SIGN_IN_TIMEOUT_MS) {
-                    credentialManager.getCredential(this@LoginActivity, request)
-                }
+                // No timeout here: the user may take as long as needed to pick an account.
+                val result = credentialManager.getCredential(this@LoginActivity, request)
                 val credential = result.credential
                 if (credential !is CustomCredential ||
                     credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -91,21 +89,25 @@ class LoginActivity : AppCompatActivity() {
                     return@launch
                 }
 
-                val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+                val googleCredential = try {
+                    GoogleIdTokenCredential.createFrom(credential.data)
+                } catch (exception: GoogleIdTokenParsingException) {
+                    Log.e(TAG, "Invalid Google ID token response", exception)
+                    showError(getString(R.string.google_sign_in_failed))
+                    return@launch
+                }
                 val firebaseCredential = GoogleAuthProvider.getCredential(googleCredential.idToken, null)
                 signInWithFirebase(firebaseCredential)
-            } catch (exception: TimeoutCancellationException) {
-                Log.e(TAG, "Credential Manager request timed out after ${SIGN_IN_TIMEOUT_MS}ms", exception)
-                showError(getString(R.string.google_sign_in_timed_out))
+            } catch (exception: GetCredentialCancellationException) {
+                Log.i(TAG, "User cancelled Google sign-in")
+                setLoading(false)
             } catch (exception: NoCredentialException) {
                 Log.w(TAG, "No Google credentials are available", exception)
                 showError(getString(R.string.google_sign_in_no_credentials))
             } catch (exception: GetCredentialException) {
                 Log.e(TAG, "Credential Manager sign-in failed (${exception.type})", exception)
-                showError(exception.localizedMessage ?: getString(R.string.google_sign_in_failed))
+                showError(getString(R.string.google_sign_in_failed_with_reason, exception.errorMessage ?: exception.type))
             } catch (exception: CancellationException) {
-                Log.w(TAG, "Google sign-in coroutine was cancelled", exception)
-                setLoading(false)
                 throw exception
             } catch (exception: Exception) {
                 Log.e(TAG, "Unexpected error during Google sign-in", exception)
