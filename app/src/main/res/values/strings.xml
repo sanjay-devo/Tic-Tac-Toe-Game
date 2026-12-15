@@ -25,6 +25,11 @@
     <string name="back">Back</string>
     <string name="whatsapp_support">WhatsApp Support</string>
     <string name="support_title">ICC</string>
+    <string name="sign_in_to_continue">Sign in to continue</string>
+    <string name="continue_with_google">Continue with Google</string>
+    <string name="google_sign_in_not_configured">Google sign-in is not configured. Enable Google in Firebase Authentication and add its Web client ID.</string>
+    <string name="google_sign_in_failed">Google sign-in failed. Please try again.</string>
+    <string name="sign_out">Sign out</string>
     <string name="video_call">Video Call</string>
     <string name="phone_call">Phone Call</string>
     <string name="more_options">More options</string>
