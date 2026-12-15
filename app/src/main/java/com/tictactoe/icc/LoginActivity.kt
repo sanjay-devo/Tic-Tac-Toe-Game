@@ -2,6 +2,9 @@ package com.tictactoe.icc
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.view.View
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -11,15 +14,26 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.lifecycleScope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.tictactoe.icc.databinding.ActivityLoginBinding
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicBoolean
 
 class LoginActivity : AppCompatActivity() {
+
+    companion object {
+        private const val TAG = "LoginActivity"
+        private const val SIGN_IN_TIMEOUT_MS = 30_000L
+    }
 
     private lateinit var binding: ActivityLoginBinding
     private val auth by lazy { FirebaseAuth.getInstance() }
@@ -65,33 +79,83 @@ class LoginActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
-                val result = credentialManager.getCredential(this@LoginActivity, request)
+                val result = withTimeout(SIGN_IN_TIMEOUT_MS) {
+                    credentialManager.getCredential(this@LoginActivity, request)
+                }
                 val credential = result.credential
                 if (credential !is CustomCredential ||
                     credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
                 ) {
+                    Log.e(TAG, "Credential Manager returned an unsupported credential: ${credential::class.java.name}")
                     showError(getString(R.string.google_sign_in_failed))
                     return@launch
                 }
 
                 val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
                 val firebaseCredential = GoogleAuthProvider.getCredential(googleCredential.idToken, null)
-                auth.signInWithCredential(firebaseCredential)
-                    .addOnCompleteListener(this@LoginActivity) { task ->
-                        val user = task.result?.user
-                        if (task.isSuccessful && user != null) {
-                            UserProfileRepository.saveFromFirebaseUser(this@LoginActivity, user)
-                            openMain()
-                        } else {
-                            showError(task.exception?.localizedMessage ?: getString(R.string.google_sign_in_failed))
-                        }
-                    }
+                signInWithFirebase(firebaseCredential)
+            } catch (exception: TimeoutCancellationException) {
+                Log.e(TAG, "Credential Manager request timed out after ${SIGN_IN_TIMEOUT_MS}ms", exception)
+                showError(getString(R.string.google_sign_in_timed_out))
+            } catch (exception: NoCredentialException) {
+                Log.w(TAG, "No Google credentials are available", exception)
+                showError(getString(R.string.google_sign_in_no_credentials))
             } catch (exception: GetCredentialException) {
+                Log.e(TAG, "Credential Manager sign-in failed (${exception.type})", exception)
                 showError(exception.localizedMessage ?: getString(R.string.google_sign_in_failed))
+            } catch (exception: CancellationException) {
+                Log.w(TAG, "Google sign-in coroutine was cancelled", exception)
+                setLoading(false)
+                throw exception
             } catch (exception: Exception) {
+                Log.e(TAG, "Unexpected error during Google sign-in", exception)
                 showError(exception.localizedMessage ?: getString(R.string.google_sign_in_failed))
             }
         }
+    }
+
+    private fun signInWithFirebase(firebaseCredential: AuthCredential) {
+        val completed = AtomicBoolean(false)
+        val handler = Handler(Looper.getMainLooper())
+        val timeout = Runnable {
+            if (completed.compareAndSet(false, true)) {
+                Log.e(TAG, "Firebase sign-in timed out after ${SIGN_IN_TIMEOUT_MS}ms")
+                showError(getString(R.string.google_sign_in_timed_out))
+            }
+        }
+        handler.postDelayed(timeout, SIGN_IN_TIMEOUT_MS)
+
+        val signInTask = try {
+            auth.signInWithCredential(firebaseCredential)
+        } catch (exception: Exception) {
+            if (completed.compareAndSet(false, true)) {
+                handler.removeCallbacks(timeout)
+                Log.e(TAG, "Unable to start Firebase sign-in", exception)
+                showError(exception.localizedMessage ?: getString(R.string.google_sign_in_failed))
+            }
+            return
+        }
+
+        signInTask
+            .addOnCompleteListener(this) { task ->
+                if (!completed.compareAndSet(false, true)) return@addOnCompleteListener
+                handler.removeCallbacks(timeout)
+
+                val user = if (task.isSuccessful) task.result?.user else null
+                if (task.isSuccessful && user != null) {
+                    Log.i(TAG, "Firebase sign-in succeeded for uid=${user.uid}")
+                    setLoading(false)
+                    try {
+                        UserProfileRepository.saveFromFirebaseUser(this, user)
+                    } catch (exception: Exception) {
+                        Log.e(TAG, "Failed to save signed-in user profile", exception)
+                    }
+                    openMain()
+                } else {
+                    Log.e(TAG, "Firebase sign-in failed", task.exception)
+                    showError(task.exception?.localizedMessage ?: getString(R.string.google_sign_in_failed))
+                }
+            }
     }
 
     private fun setLoading(loading: Boolean) {
